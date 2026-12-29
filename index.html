@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="description" content="Personal daily routine and project reminder dashboard synced with a private GitHub backup repository." />
+  <title>My Reminder Hub</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="app-header">
+      <div class="brand">
+        <img src="./icon.svg" alt="" class="brand-icon" width="40" height="40" />
+        <div>
+          <h1 class="brand-title">My Reminder Hub</h1>
+          <p id="live-date" class="brand-subtitle"></p>
+        </div>
+      </div>
+
+      <div class="header-actions">
+        <button id="sync-status-pill" type="button" class="status-pill status-disconnected" title="Configure GitHub sync & backup">
+          <span class="status-dot"></span>
+          <span id="sync-status-text">Not connected</span>
+        </button>
+
+        <button id="btn-sync-now" type="button" class="btn btn-ghost btn-icon-label" title="Sync now with GitHub">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36"/>
+            <polyline points="21 3 21 9 15 9"/>
+          </svg>
+          <span class="hide-sm">Sync</span>
+        </button>
+
+        <button id="btn-backups" type="button" class="btn btn-ghost btn-icon-label" title="View GitHub backup commit history">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+            <path d="M3 3v5h5"/>
+            <path d="M12 7v5l3 2"/>
+          </svg>
+          <span class="hide-sm">Backups</span>
+        </button>
+
+        <button id="btn-theme" type="button" class="btn btn-ghost btn-icon" title="Toggle light/dark theme" aria-label="Toggle theme">
+          <svg id="icon-sun" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4"/>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+          </svg>
+          <svg id="icon-moon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+
+        <button id="btn-new-reminder" type="button" class="btn btn-primary">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19"/>
+            <line x1="5" y1="12" x2="19" y2="12"/>
+          </svg>
+          <span>New Reminder</span>
+        </button>
+      </div>
+    </header>
+
+    <!-- Connect Banner (hidden when connected) -->
+    <section id="connect-banner" class="connect-banner" hidden>
+      <div class="connect-banner-body">
+        <div class="connect-banner-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h2 class="connect-banner-title">Connect your private GitHub backup repo</h2>
+          <p class="connect-banner-desc">
+            Keep your reminders private, synced across every device, and automatically backed up with full commit history.
+          </p>
+        </div>
+      </div>
+      <div class="connect-banner-actions">
+        <button id="btn-banner-connect" type="button" class="btn btn-accent">Connect GitHub Backup</button>
+      </div>
+    </section>
+
+    <!-- Stats Row -->
+    <section class="stats-grid" aria-label="Overview stats">
+      <div class="stat-card">
+        <div class="stat-header">
+          <span class="stat-label">Daily Progress</span>
+          <span id="stat-daily-value" class="stat-badge stat-badge-emerald">0 / 0</span>
+        </div>
+        <div class="progress-track">
+          <div id="stat-daily-bar" class="progress-fill progress-emerald" style="width: 0%"></div>
+        </div>
+        <p id="stat-daily-sub" class="stat-sub">Today's routine check-in</p>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-header">
+          <span class="stat-label">Project Progress</span>
+          <span id="stat-project-value" class="stat-badge stat-badge-indigo">0%</span>
+        </div>
+        <div class="progress-track">
+          <div id="stat-project-bar" class="progress-fill progress-indigo" style="width: 0%"></div>
+        </div>
+        <p id="stat-project-sub" class="stat-sub">Average across active projects</p>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-header">
+          <span class="stat-label">Urgent Focus</span>
+        </div>
+        <div id="stat-urgent-value" class="stat-big stat-urgent">0</div>
+        <p class="stat-sub">Incomplete urgent reminders</p>
+      </div>
+
+      <div class="stat-card">
+        <div class="stat-header">
+          <span class="stat-label">Best Streak</span>
+        </div>
+        <div id="stat-streak-value" class="stat-big stat-streak">0 days</div>
+        <p class="stat-sub">Longest active daily streak</p>
+      </div>
+    </section>
+
+    <!-- Controls: Tabs, Category Chips, Search & Sort -->
+    <section class="controls-panel">
+      <div class="controls-top">
+        <div class="view-tabs" role="tablist" aria-label="Filter by view">
+          <button type="button" class="tab-btn active" data-view="all" role="tab" aria-selected="true">All</button>
+          <button type="button" class="tab-btn" data-view="daily" role="tab" aria-selected="false">Daily Routine</button>
+          <button type="button" class="tab-btn" data-view="project" role="tab" aria-selected="false">Projects</button>
+          <button type="button" class="tab-btn" data-view="pinned" role="tab" aria-selected="false">Pinned</button>
+          <button type="button" class="tab-btn" data-view="completed" role="tab" aria-selected="false">Completed</button>
+        </div>
+
+        <div class="search-sort-group">
+          <div class="search-box">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="8"/>
+              <line x1="21" y1="21" x2="16.65" y2="16.65"/>
+            </svg>
+            <input id="search-input" type="search" placeholder="Search reminders..." aria-label="Search reminders" />
+          </div>
+
+          <select id="sort-select" class="select-input" aria-label="Sort reminders">
+            <option value="order">Manual Order</option>
+            <option value="priority">Priority</option>
+            <option value="updated">Recently Updated</option>
+          </select>
+
+          <button id="btn-notifications" type="button" class="btn btn-ghost btn-icon" title="Enable browser reminder notifications" aria-label="Enable reminder notifications">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/>
+              <path d="M13.73 21a2 2 0 0 1-3.46 0"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div id="category-chips" class="category-chips" role="group" aria-label="Filter by category"></div>
+    </section>
+
+    <!-- Reminders List -->
+    <main id="reminders-list" class="reminders-list" aria-live="polite"></main>
+
+    <!-- Empty State -->
+    <section id="empty-state" class="empty-state" hidden>
+      <div class="empty-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M9 11l3 3L22 4"/>
+          <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/>
+        </svg>
+      </div>
+      <h2 id="empty-title" class="empty-title">No reminders yet</h2>
+      <p id="empty-desc" class="empty-desc">Connect your private GitHub backup repo to pull your reminders, or add a new reminder locally.</p>
+      <div class="empty-actions">
+        <button id="btn-empty-connect" type="button" class="btn btn-accent">Connect GitHub Backup</button>
+        <button id="btn-empty-add" type="button" class="btn btn-primary">Add Reminder</button>
+      </div>
+    </section>
+  </div>
+
+  <!-- Add / Edit Reminder Modal -->
+  <div id="modal-reminder" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-reminder-title">
+      <div class="modal-header">
+        <h2 id="modal-reminder-title" class="modal-title">New Reminder</h2>
+        <button type="button" class="btn-close" data-close-modal="modal-reminder" aria-label="Close modal">&times;</button>
+      </div>
+      <form id="form-reminder" class="modal-body">
+        <input type="hidden" id="rem-id" />
+
+        <div class="form-field">
+          <label for="rem-title">Title</label>
+          <input id="rem-title" type="text" required maxlength="200" placeholder="What do you want to remember?" />
+        </div>
+
+        <div class="form-row">
+          <div class="form-field">
+            <label for="rem-kind">Type</label>
+            <select id="rem-kind">
+              <option value="daily">Daily Routine (resets daily + streak)</option>
+              <option value="project">Project (progress + subtasks)</option>
+            </select>
+          </div>
+          <div class="form-field">
+            <label for="rem-priority">Priority</label>
+            <select id="rem-priority">
+              <option value="urgent">Urgent</option>
+              <option value="high">High</option>
+              <option value="medium" selected>Medium</option>
+              <option value="low">Low</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-field">
+            <label for="rem-category">Category</label>
+            <input id="rem-category" type="text" list="category-datalist" placeholder="Choose or type a category" maxlength="60" />
+            <datalist id="category-datalist"></datalist>
+          </div>
+          <div class="form-field">
+            <label for="rem-time">Reminder Time (optional)</label>
+            <input id="rem-time" type="time" />
+          </div>
+        </div>
+
+        <div class="form-field">
+          <label for="rem-notes">Notes</label>
+          <textarea id="rem-notes" rows="3" placeholder="Links, checklist details, or context..."></textarea>
+        </div>
+
+        <div class="form-field">
+          <label>Subtasks</label>
+          <div id="modal-subtasks-list" class="subtasks-editor"></div>
+          <div class="subtask-add-row">
+            <input id="modal-subtask-input" type="text" placeholder="Add a subtask step..." />
+            <button id="btn-modal-add-subtask" type="button" class="btn btn-ghost">Add</button>
+          </div>
+        </div>
+
+        <label class="checkbox-field">
+          <input id="rem-pinned" type="checkbox" />
+          <span>Pin to top of dashboard</span>
+        </label>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-ghost" data-close-modal="modal-reminder">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save Reminder</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- GitHub Sync & Backup Modal -->
+  <div id="modal-github" class="modal-backdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-github-title">
+      <div class="modal-header">
+        <h2 id="modal-github-title" class="modal-title">GitHub Sync &amp; Private Backup</h2>
+        <button type="button" class="btn-close" data-close-modal="modal-github" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <div class="info-box">
+          <p class="info-box-title">Quick 3-step private token setup</p>
+          <ol class="info-steps">
+            <li>Open <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">GitHub → New fine-grained token</a>.</li>
+            <li>Choose <strong>Only select repositories</strong> → select your private backup repo (e.g. <code>my-reminder-hub-data</code>).</li>
+            <li>Under <strong>Repository permissions → Contents</strong>, choose <strong>Read and write</strong>, then generate and paste the token below.</li>
+          </ol>
+          <p class="info-note">Your token stays strictly inside this browser's local storage and is sent only to <code>api.github.com</code>.</p>
+        </div>
+
+        <div id="gh-error-banner" class="error-banner" hidden></div>
+
+        <div id="gh-sync-meta" class="sync-meta" hidden>
+          <div><strong>Account:</strong> <span id="meta-user">—</span></div>
+          <div><strong>Last Sync:</strong> <span id="meta-last-sync">—</span></div>
+          <div><strong>Last Commit:</strong> <code id="meta-last-commit">—</code></div>
+        </div>
+
+        <form id="form-github" class="gh-form">
+          <div class="form-field">
+            <label for="gh-token">Personal Access Token</label>
+            <div class="token-input-row">
+              <input id="gh-token" type="password" autocomplete="off" spellcheck="false" placeholder="github_pat_..." />
+              <button id="btn-toggle-token" type="button" class="btn btn-ghost">Show</button>
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label for="gh-owner">GitHub Owner / Username</label>
+              <input id="gh-owner" type="text" placeholder="your-username" autocomplete="off" />
+            </div>
+            <div class="form-field">
+              <label for="gh-repo">Private Data Repo</label>
+              <input id="gh-repo" type="text" placeholder="my-reminder-hub-data" autocomplete="off" />
+            </div>
+          </div>
+
+          <div class="form-row">
+            <div class="form-field">
+              <label for="gh-branch">Branch</label>
+              <input id="gh-branch" type="text" value="main" autocomplete="off" />
+            </div>
+            <div class="form-field">
+              <label for="gh-path">File Path</label>
+              <input id="gh-path" type="text" value="reminders.json" autocomplete="off" />
+            </div>
+          </div>
+
+          <label class="checkbox-field">
+            <input id="gh-autosync" type="checkbox" checked />
+            <span>Auto-sync changes to GitHub after edits (1.5s debounce)</span>
+          </label>
+        </form>
+
+        <div class="gh-actions-grid">
+          <button id="btn-gh-connect" type="button" class="btn btn-accent">Test &amp; Connect (Pull Data)</button>
+          <button id="btn-gh-sync" type="button" class="btn btn-primary">Sync Now (Merge &amp; Push)</button>
+          <button id="btn-gh-force-pull" type="button" class="btn btn-ghost">Force Pull (Overwrite Local)</button>
+          <button id="btn-gh-force-push" type="button" class="btn btn-ghost">Force Push (Overwrite Remote)</button>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="backup-tools-row">
+          <div class="backup-tools-left">
+            <button id="btn-export-json" type="button" class="btn btn-ghost">Export JSON</button>
+            <label class="btn btn-ghost file-btn">
+              Import JSON
+              <input id="input-import-json" type="file" accept="application/json,.json" hidden />
+            </label>
+          </div>
+          <button id="btn-gh-disconnect" type="button" class="btn btn-danger-ghost">Disconnect &amp; Clear Token</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Backup History Modal -->
+  <div id="modal-backups" class="modal-backdrop" hidden>
+    <div class="modal modal-lg" role="dialog" aria-modal="true" aria-labelledby="modal-backups-title">
+      <div class="modal-header">
+        <h2 id="modal-backups-title" class="modal-title">GitHub Backup History</h2>
+        <button type="button" class="btn-close" data-close-modal="modal-backups" aria-label="Close modal">&times;</button>
+      </div>
+      <div class="modal-body">
+        <p class="muted-text">Every sync creates a versioned commit in your private repository. Restore any snapshot below to roll back.</p>
+        <div id="backups-loading" class="loading-state" hidden>Loading backup history...</div>
+        <div id="backups-error" class="error-banner" hidden></div>
+        <div id="backups-list" class="backups-list"></div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-refresh-backups" type="button" class="btn btn-ghost">Refresh</button>
+        <button type="button" class="btn btn-primary" data-close-modal="modal-backups">Done</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast Stack -->
+  <div id="toast-container" class="toast-container" aria-live="polite" aria-atomic="true"></div>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
