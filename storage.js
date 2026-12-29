@@ -118,7 +118,7 @@ export const PRIORITIES = ['urgent', 'high', 'medium', 'low'];
 export const STORAGE_KEYS = {
   STATE: 'reminder_hub_state_v1',
   GITHUB_CONFIG: 'reminder_hub_github_config_v1',
-  THEME: 'reminder_hub_theme_v1',
+  THEME: 'reminder_hub_theme_v2',
   NOTIFIED: 'reminder_hub_notified_v1',
 };
 
@@ -451,9 +451,9 @@ export function clearGitHubConfig() {
 
 export function loadTheme() {
   const storage = getLocalStorage();
-  if (!storage) return 'dark';
+  if (!storage) return 'light';
   const theme = storage.getItem(STORAGE_KEYS.THEME);
-  return theme === 'light' ? 'light' : 'dark';
+  return theme === 'dark' ? 'dark' : 'light';
 }
 
 export function saveTheme(theme) {
