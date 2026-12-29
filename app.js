@@ -28,22 +28,34 @@ import {
 } from './githubSync.js';
 
 const PRIORITY_RANK = { urgent: 0, high: 1, medium: 2, low: 3 };
+const CATEGORY_COLORS = [
+  '#ec4899',
+  '#8b5cf6',
+  '#0ea5e9',
+  '#10b981',
+  '#f59e0b',
+  '#ef4444',
+  '#6366f1',
+  '#14b8a6',
+];
 
 let state = loadLocalState();
 let ghConfig = loadGitHubConfig();
-let syncState = 'disconnected'; // 'disconnected' | 'synced' | 'syncing' | 'error'
+let syncState = 'disconnected';
 let syncErrorMessage = '';
 let autoSyncTimer = null;
 let isSyncInFlight = false;
 
-let activeView = 'all';
+let activeView = 'all'; // 'all' | 'daily' | 'project' | 'pinned' | 'completed' | 'urgent'
 let activeCategory = 'ALL';
 let searchQuery = '';
 let sortMode = 'order';
+let layoutMode = 'grid'; // 'grid' | 'list'
+let quickAddKind = 'daily';
+let quickAddPriority = 'high';
 const expandedIds = new Set();
 let modalSubtasks = [];
 
-// DOM References
 const el = (id) => document.getElementById(id);
 
 function isConfigured() {
@@ -69,16 +81,16 @@ function showToast(message, type = 'info') {
     toast.style.opacity = '0';
     toast.style.transition = 'opacity 0.2s ease';
     setTimeout(() => toast.remove(), 220);
-  }, 3400);
+  }, 3200);
 }
 
 function formatDateHeading() {
   const now = new Date();
   return now.toLocaleDateString(undefined, {
-    weekday: 'long',
-    year: 'numeric',
-    month: 'long',
+    weekday: 'short',
+    month: 'short',
     day: 'numeric',
+    year: 'numeric',
   });
 }
 
@@ -97,12 +109,12 @@ function formatRelativeTime(iso) {
 }
 
 function applyTheme(theme) {
-  const resolved = theme === 'light' ? 'light' : 'dark';
+  const resolved = theme === 'dark' ? 'dark' : 'light';
   document.documentElement.setAttribute('data-theme', resolved);
   saveTheme(resolved);
   const metaTheme = document.querySelector('meta[name="theme-color"]');
   if (metaTheme) {
-    metaTheme.setAttribute('content', resolved === 'light' ? '#f1f5f9' : '#0f172a');
+    metaTheme.setAttribute('content', resolved === 'dark' ? '#0b1120' : '#eff3fa');
   }
 }
 
@@ -138,7 +150,6 @@ function applyUrlHints() {
 function updateSyncStatusUI() {
   const pill = el('sync-status-pill');
   const text = el('sync-status-text');
-  const banner = el('connect-banner');
 
   pill.classList.remove('status-disconnected', 'status-synced', 'status-syncing', 'status-error');
 
@@ -146,22 +157,18 @@ function updateSyncStatusUI() {
     syncState = 'disconnected';
     pill.classList.add('status-disconnected');
     text.textContent = 'Local mode';
-    banner.hidden = true;
+  } else if (syncState === 'syncing') {
+    pill.classList.add('status-syncing');
+    text.textContent = 'Syncing...';
+  } else if (syncState === 'error') {
+    pill.classList.add('status-error');
+    text.textContent = 'Sync error';
   } else {
-    banner.hidden = true;
-    if (syncState === 'syncing') {
-      pill.classList.add('status-syncing');
-      text.textContent = 'Syncing...';
-    } else if (syncState === 'error') {
-      pill.classList.add('status-error');
-      text.textContent = 'Sync error';
-    } else {
-      syncState = 'synced';
-      pill.classList.add('status-synced');
-      text.textContent = ghConfig.lastSyncAt
-        ? `Synced ${formatRelativeTime(ghConfig.lastSyncAt)}`
-        : 'Connected';
-    }
+    syncState = 'synced';
+    pill.classList.add('status-synced');
+    text.textContent = ghConfig.lastSyncAt
+      ? `Synced ${formatRelativeTime(ghConfig.lastSyncAt)}`
+      : 'Connected';
   }
 
   const metaBox = el('gh-sync-meta');
@@ -258,8 +265,7 @@ async function backgroundPullMerge() {
   try {
     const remote = await pullReminders(ghConfig);
     if (remote.exists && remote.data) {
-      const merged = mergeReminderState(state, remote.data);
-      state = merged;
+      state = mergeReminderState(state, remote.data);
       saveLocalState(state);
       ghConfig.lastSha = remote.sha || '';
       ghConfig.lastSyncAt = new Date().toISOString();
@@ -331,7 +337,7 @@ async function handleTestAndConnect() {
       ghConfig.lastSha = remote.sha || '';
       ghConfig.lastSyncAt = new Date().toISOString();
       saveGitHubConfig(ghConfig);
-      showToast(`Connected as ${user.login}. Loaded ${state.reminders.length} reminders.`, 'success');
+      showToast(`Connected as ${user.login}. Synced ${state.reminders.length} reminders.`, 'success');
     } else if (state.reminders.length > 0) {
       const pushed = await pushReminders(ghConfig, state, 'Initial backup from My Reminder Hub');
       ghConfig.lastSha = pushed.sha || '';
@@ -543,6 +549,17 @@ function handleImportJson(event) {
 }
 
 // Filtering & Rendering
+function setActiveView(view) {
+  activeView = view;
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.classList.toggle('active', btn.getAttribute('data-view') === view);
+  });
+  const urgentNav = el('nav-urgent-focus');
+  if (urgentNav) urgentNav.classList.toggle('active', view === 'urgent');
+  closeMobileSidebar();
+  render();
+}
+
 function getFilteredReminders() {
   const today = getTodayKey();
   const q = searchQuery.trim().toLowerCase();
@@ -553,6 +570,7 @@ function getFilteredReminders() {
     if (activeView === 'project' && r.kind !== 'project') return false;
     if (activeView === 'pinned' && !r.pinned) return false;
     if (activeView === 'completed' && !done) return false;
+    if (activeView === 'urgent' && (r.priority !== 'urgent' || done)) return false;
 
     if (activeCategory !== 'ALL' && r.category !== activeCategory) return false;
 
@@ -586,43 +604,60 @@ function getFilteredReminders() {
   return filtered;
 }
 
-function renderStats() {
+function renderStatsAndCounts() {
   const today = getTodayKey();
-  const dailies = state.reminders.filter((r) => r.kind === 'daily');
+  const all = state.reminders;
+  const dailies = all.filter((r) => r.kind === 'daily');
+  const projects = all.filter((r) => r.kind === 'project');
+  const pinned = all.filter((r) => r.pinned);
+  const completed = all.filter((r) => isDoneForDisplay(r, today));
+  const incompleteCount = all.length - completed.length;
+
   const dailyDone = dailies.filter((r) => isDoneForDisplay(r, today)).length;
   const dailyPct = dailies.length > 0 ? Math.round((dailyDone / dailies.length) * 100) : 0;
 
   el('stat-daily-value').textContent = `${dailyDone} / ${dailies.length}`;
   el('stat-daily-bar').style.width = `${dailyPct}%`;
-  el('stat-daily-sub').textContent = dailies.length > 0
-    ? `${dailyPct}% of today's routine completed`
-    : 'No daily routines yet';
 
-  const projects = state.reminders.filter((r) => r.kind === 'project');
   const avgProj = projects.length > 0
     ? Math.round(projects.reduce((acc, p) => acc + computeProgress(p), 0) / projects.length)
     : 0;
   el('stat-project-value').textContent = `${avgProj}%`;
   el('stat-project-bar').style.width = `${avgProj}%`;
-  el('stat-project-sub').textContent = projects.length > 0
-    ? `Average across ${projects.length} project${projects.length === 1 ? '' : 's'}`
-    : 'No projects yet';
 
-  const urgentOpen = state.reminders.filter(
-    (r) => r.priority === 'urgent' && !isDoneForDisplay(r, today)
-  ).length;
+  const urgentOpen = all.filter((r) => r.priority === 'urgent' && !isDoneForDisplay(r, today)).length;
   el('stat-urgent-value').textContent = String(urgentOpen);
 
   const bestStreak = dailies.reduce((max, r) => Math.max(max, computeStreak(r.completedDates, today)), 0);
   el('stat-streak-value').textContent = `${bestStreak} ${bestStreak === 1 ? 'day' : 'days'}`;
+
+  // Sidebar & topbar counts
+  el('nav-count-all').textContent = String(all.length);
+  el('nav-count-daily').textContent = String(dailies.length);
+  el('nav-count-project').textContent = String(projects.length);
+  el('nav-count-pinned').textContent = String(pinned.length);
+  el('nav-count-completed').textContent = String(completed.length);
+  el('nav-count-urgent').textContent = String(urgentOpen);
+
+  const badge = el('notif-count-badge');
+  badge.textContent = String(incompleteCount);
+  badge.classList.toggle('is-zero', incompleteCount === 0);
 }
 
 function renderCategoryControls() {
   const categories = getAllCategories(state.reminders);
   const chipsContainer = el('category-chips');
+  const sidebarCats = el('sidebar-categories');
   const datalist = el('category-datalist');
+  const qaSelect = el('qa-category-select');
 
   datalist.innerHTML = categories.map((c) => `<option value="${escapeHtml(c)}"></option>`).join('');
+
+  const prevQaVal = qaSelect.value || categories[0] || 'Personal';
+  qaSelect.innerHTML = categories
+    .map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`)
+    .join('');
+  qaSelect.value = categories.includes(prevQaVal) ? prevQaVal : categories[0] || 'Personal';
 
   if (activeCategory !== 'ALL' && !categories.includes(activeCategory)) {
     activeCategory = 'ALL';
@@ -643,6 +678,45 @@ function renderCategoryControls() {
       render();
     });
   });
+
+  sidebarCats.innerHTML = chipItems
+    .map((cat, idx) => {
+      const label = cat === 'ALL' ? 'All Categories' : cat;
+      const count = cat === 'ALL'
+        ? state.reminders.length
+        : state.reminders.filter((r) => r.category === cat).length;
+      const color = cat === 'ALL' ? '#0073ea' : CATEGORY_COLORS[(idx - 1) % CATEGORY_COLORS.length];
+      const active = activeCategory === cat ? 'active' : '';
+      return `
+        <button type="button" class="sidebar-cat-btn ${active}" data-sidebar-cat="${escapeHtml(cat)}">
+          <span class="cat-bullet" style="background:${color}"></span>
+          <span>${escapeHtml(label)}</span>
+          <span class="nav-count">${count}</span>
+        </button>`;
+    })
+    .join('');
+
+  sidebarCats.querySelectorAll('.sidebar-cat-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      activeCategory = btn.getAttribute('data-sidebar-cat') || 'ALL';
+      closeMobileSidebar();
+      render();
+    });
+  });
+}
+
+function updateBoardHeading(count) {
+  const titles = {
+    all: 'Your tasks tailored for today',
+    daily: 'Daily routine & consistency',
+    project: 'Active projects & milestones',
+    pinned: 'Pinned top focus',
+    completed: 'Completed tasks',
+    urgent: 'Urgent focus right now',
+  };
+  const base = titles[activeView] || titles.all;
+  el('board-heading').textContent = activeCategory !== 'ALL' ? `${base} · ${activeCategory}` : base;
+  el('board-count-pill').textContent = `${count} ${count === 1 ? 'task' : 'tasks'}`;
 }
 
 function renderReminders() {
@@ -651,20 +725,12 @@ function renderReminders() {
   const today = getTodayKey();
   const items = getFilteredReminders();
 
+  listEl.classList.toggle('is-list', layoutMode === 'list');
+  updateBoardHeading(items.length);
+
   if (items.length === 0) {
     listEl.innerHTML = '';
     emptyEl.hidden = false;
-    if (state.reminders.length === 0) {
-      el('empty-title').textContent = 'No reminders yet';
-      el('empty-desc').textContent = isConfigured()
-        ? 'Add your first reminder or click Sync to pull from your private GitHub repository.'
-        : 'Connect your private GitHub backup repo to pull your reminders, or add a new reminder locally.';
-      el('btn-empty-connect').hidden = isConfigured();
-    } else {
-      el('empty-title').textContent = 'No matching reminders';
-      el('empty-desc').textContent = 'Try clearing your search query or switching to All Categories.';
-      el('btn-empty-connect').hidden = true;
-    }
     return;
   }
 
@@ -676,14 +742,6 @@ function renderReminders() {
       const streak = r.kind === 'daily' ? computeStreak(r.completedDates, today) : 0;
       const prog = computeProgress(r);
       const isExpanded = expandedIds.has(r.id);
-      const cardClasses = [
-        'reminder-card',
-        r.pinned ? 'is-pinned' : '',
-        !r.pinned && r.priority === 'urgent' ? 'is-priority-urgent' : '',
-        done ? 'is-done' : '',
-      ]
-        .filter(Boolean)
-        .join(' ');
 
       const kindBadge =
         r.kind === 'daily'
@@ -736,8 +794,8 @@ function renderReminders() {
               </div>
             </div>
             <div class="detail-toolbar">
-              <button type="button" class="btn btn-ghost btn-sm" data-move-up="${escapeHtml(r.id)}">↑ Move Up</button>
-              <button type="button" class="btn btn-ghost btn-sm" data-move-down="${escapeHtml(r.id)}">↓ Move Down</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-move-up="${escapeHtml(r.id)}">↑ Up</button>
+              <button type="button" class="btn btn-ghost btn-sm" data-move-down="${escapeHtml(r.id)}">↓ Down</button>
               <button type="button" class="btn btn-ghost btn-sm" data-edit="${escapeHtml(r.id)}">Edit</button>
               <button type="button" class="btn btn-danger-ghost btn-sm" data-delete="${escapeHtml(r.id)}">Delete</button>
             </div>
@@ -750,10 +808,10 @@ function renderReminders() {
           : '';
 
       return `
-      <article class="${cardClasses}" data-card-id="${escapeHtml(r.id)}">
+      <article class="reminder-card ${done ? 'is-done' : ''}" data-card-id="${escapeHtml(r.id)}">
         <div class="reminder-main">
           <button type="button" class="reminder-check ${done ? 'checked' : ''}" data-toggle-done="${escapeHtml(r.id)}" aria-label="${done ? 'Mark incomplete' : 'Mark complete'}">
-            ${done ? '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
+            ${done ? '<svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="20 6 9 17 4 12"/></svg>' : ''}
           </button>
 
           <div class="reminder-content" data-toggle-expand="${escapeHtml(r.id)}">
@@ -766,7 +824,7 @@ function renderReminders() {
               <span class="badge badge-${escapeHtml(r.priority)}">${escapeHtml(r.priority)}</span>
               ${kindBadge}
               ${timeBadge}
-              ${r.subtasks?.length ? `<span class="badge badge-category">${r.subtasks.filter((s) => s.done).length}/${r.subtasks.length} steps</span>` : ''}
+              ${r.subtasks?.length ? `<span class="badge badge-low">${r.subtasks.filter((s) => s.done).length}/${r.subtasks.length} steps</span>` : ''}
             </div>
             ${miniProgressHtml}
           </div>
@@ -776,10 +834,10 @@ function renderReminders() {
               ${r.pinned ? '★' : '☆'}
             </button>
             <button type="button" class="icon-btn" data-edit="${escapeHtml(r.id)}" title="Edit reminder" aria-label="Edit reminder">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg>
             </button>
             <button type="button" class="icon-btn danger" data-delete="${escapeHtml(r.id)}" title="Delete reminder" aria-label="Delete reminder">
-              <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6"/></svg>
+              <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></svg>
             </button>
           </div>
         </div>
@@ -892,7 +950,7 @@ function bindCardEvents(container) {
 function render() {
   el('live-date').textContent = formatDateHeading();
   updateSyncStatusUI();
-  renderStats();
+  renderStatsAndCounts();
   renderCategoryControls();
   renderReminders();
   updateNotificationButtonUI();
@@ -935,7 +993,7 @@ function deleteReminder(id) {
   state.deletedIds[id] = new Date().toISOString();
   expandedIds.delete(id);
   persistLocal(true, `Delete: ${r.title}`);
-  showToast('Reminder deleted.', 'info');
+  showToast('Task deleted.', 'info');
 }
 
 function moveReminder(id, direction) {
@@ -954,14 +1012,68 @@ function moveReminder(id, direction) {
   persistLocal(true, 'Reorder reminders');
 }
 
-// Modals
-function openModal(id) {
-  el(id).hidden = false;
+// Hero Quick-Add
+function updateQuickAddPills() {
+  const kindBtn = el('qa-kind-btn');
+  const kindDot = kindBtn.querySelector('.qa-dot');
+  kindBtn.setAttribute('data-kind', quickAddKind);
+  el('qa-kind-label').textContent = quickAddKind === 'daily' ? 'Daily' : 'Project';
+  kindDot.className = `qa-dot ${quickAddKind === 'daily' ? 'qa-dot-emerald' : 'qa-dot-indigo'}`;
+
+  const prioBtn = el('qa-priority-btn');
+  const prioDot = prioBtn.querySelector('.qa-dot');
+  prioBtn.setAttribute('data-priority', quickAddPriority);
+  el('qa-priority-label').textContent = quickAddPriority.charAt(0).toUpperCase() + quickAddPriority.slice(1);
+  const dotMap = {
+    urgent: 'qa-dot-rose',
+    high: 'qa-dot-amber',
+    medium: 'qa-dot-sky',
+    low: 'qa-dot-slate',
+  };
+  prioDot.className = `qa-dot ${dotMap[quickAddPriority] || 'qa-dot-sky'}`;
 }
 
-function closeModal(id) {
-  el(id).hidden = true;
+function handleQuickAddSubmit(event) {
+  event.preventDefault();
+  const input = el('quick-add-input');
+  const title = input.value.trim();
+  if (!title) return;
+
+  const maxOrder = state.reminders.reduce((m, r) => Math.max(m, r.order || 0), 0);
+  const created = createReminder({
+    title,
+    kind: quickAddKind,
+    priority: quickAddPriority,
+    category: el('qa-category-select').value || 'Personal',
+    order: maxOrder + 1,
+  });
+
+  state.reminders.push(created);
+  input.value = '';
+  persistLocal(true, `Add: ${created.title}`);
+  showToast(`Added "${created.title}"`, 'success');
 }
+
+// Sidebar mobile helpers
+function closeMobileSidebar() {
+  el('sidebar').classList.remove('mobile-open');
+  el('sidebar-backdrop').hidden = true;
+}
+
+function toggleSidebar() {
+  const sidebar = el('sidebar');
+  if (window.innerWidth <= 820) {
+    const opening = !sidebar.classList.contains('mobile-open');
+    sidebar.classList.toggle('mobile-open', opening);
+    el('sidebar-backdrop').hidden = !opening;
+  } else {
+    sidebar.classList.toggle('collapsed');
+  }
+}
+
+// Modals
+function openModal(id) { el(id).hidden = false; }
+function closeModal(id) { el(id).hidden = true; }
 
 function openGitHubModal() {
   populateGitHubForm();
@@ -990,12 +1102,12 @@ function renderModalSubtasks() {
   });
 }
 
-function openReminderModal(editId = null) {
+function openReminderModal(editId = null, defaultKind = null) {
   const existing = editId ? state.reminders.find((r) => r.id === editId) : null;
-  el('modal-reminder-title').textContent = existing ? 'Edit Reminder' : 'New Reminder';
+  el('modal-reminder-title').textContent = existing ? 'Edit Task' : 'New Task';
   el('rem-id').value = existing?.id || '';
   el('rem-title').value = existing?.title || '';
-  el('rem-kind').value = existing?.kind || 'daily';
+  el('rem-kind').value = existing?.kind || defaultKind || 'daily';
   el('rem-priority').value = PRIORITIES.includes(existing?.priority) ? existing.priority : 'medium';
   el('rem-category').value = existing?.category || (activeCategory !== 'ALL' ? activeCategory : 'Personal');
   el('rem-time').value = existing?.remindTime || '';
@@ -1045,17 +1157,14 @@ function handleReminderSubmit(event) {
       }
       state.reminders[idx] = updated;
       persistLocal(true, `Update: ${updated.title}`);
-      showToast('Reminder updated.', 'success');
+      showToast('Task updated.', 'success');
     }
   } else {
     const maxOrder = state.reminders.reduce((m, r) => Math.max(m, r.order || 0), 0);
-    const created = createReminder({
-      ...payload,
-      order: maxOrder + 1,
-    });
+    const created = createReminder({ ...payload, order: maxOrder + 1 });
     state.reminders.push(created);
     persistLocal(true, `Add: ${created.title}`);
-    showToast('Reminder added.', 'success');
+    showToast('Task added.', 'success');
   }
 
   closeModal('modal-reminder');
@@ -1064,11 +1173,7 @@ function handleReminderSubmit(event) {
 // Browser Notifications
 function updateNotificationButtonUI() {
   const btn = el('btn-notifications');
-  if (!('Notification' in window)) {
-    btn.hidden = true;
-    return;
-  }
-  btn.hidden = false;
+  if (!('Notification' in window)) return;
   if (Notification.permission === 'granted') {
     btn.classList.add('btn-notif-active');
     btn.title = 'Reminder notifications enabled';
@@ -1126,20 +1231,31 @@ function checkScheduledNotifications() {
 function registerServiceWorker() {
   if (!('serviceWorker' in navigator)) return;
   if (location.protocol !== 'https:' && location.protocol !== 'http:') return;
-  navigator.serviceWorker.register('./sw.js').catch(() => {
-    // ignore SW registration failure in restricted environments
-  });
+  navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
 
 // Wire Events
 function initEvents() {
+  el('btn-sidebar-toggle').addEventListener('click', toggleSidebar);
+  el('sidebar-backdrop').addEventListener('click', closeMobileSidebar);
+
   el('btn-new-reminder').addEventListener('click', () => openReminderModal());
+  el('btn-sidebar-add').addEventListener('click', () => openReminderModal());
   el('btn-empty-add').addEventListener('click', () => openReminderModal());
+  el('btn-empty-reset').addEventListener('click', () => {
+    activeView = 'all';
+    activeCategory = 'ALL';
+    searchQuery = '';
+    el('search-input').value = '';
+    setActiveView('all');
+  });
+
   el('sync-status-pill').addEventListener('click', openGitHubModal);
-  el('btn-banner-connect').addEventListener('click', openGitHubModal);
-  el('btn-empty-connect').addEventListener('click', openGitHubModal);
+  el('nav-github-sync').addEventListener('click', () => { closeMobileSidebar(); openGitHubModal(); });
   el('btn-sync-now').addEventListener('click', () => syncMergeAndPush('Manual sync backup'));
   el('btn-backups').addEventListener('click', openBackupsModal);
+  el('nav-backup-history').addEventListener('click', () => { closeMobileSidebar(); openBackupsModal(); });
+  el('nav-urgent-focus').addEventListener('click', () => setActiveView('urgent'));
   el('btn-refresh-backups').addEventListener('click', loadAndRenderBackups);
   el('btn-notifications').addEventListener('click', handleEnableNotifications);
 
@@ -1148,6 +1264,58 @@ function initEvents() {
     applyTheme(current === 'light' ? 'dark' : 'light');
   });
 
+  // Hero Quick-Add
+  el('quick-add-form').addEventListener('submit', handleQuickAddSubmit);
+  el('qa-kind-btn').addEventListener('click', () => {
+    quickAddKind = quickAddKind === 'daily' ? 'project' : 'daily';
+    updateQuickAddPills();
+  });
+  el('qa-priority-btn').addEventListener('click', () => {
+    const order = ['urgent', 'high', 'medium', 'low'];
+    quickAddPriority = order[(order.indexOf(quickAddPriority) + 1) % order.length];
+    updateQuickAddPills();
+  });
+
+  // Pastel Circular Quick Actions
+  el('qa-act-daily').addEventListener('click', () => openReminderModal(null, 'daily'));
+  el('qa-act-project').addEventListener('click', () => openReminderModal(null, 'project'));
+  el('qa-act-urgent').addEventListener('click', () => setActiveView('urgent'));
+  el('qa-act-routine').addEventListener('click', () => setActiveView('daily'));
+  el('qa-act-pinned').addEventListener('click', () => setActiveView('pinned'));
+  el('qa-act-sync').addEventListener('click', openGitHubModal);
+  el('qa-act-backups').addEventListener('click', openBackupsModal);
+  el('qa-act-export').addEventListener('click', handleExportJson);
+
+  // Sidebar view navigation
+  document.querySelectorAll('.nav-item[data-view]').forEach((btn) => {
+    btn.addEventListener('click', () => setActiveView(btn.getAttribute('data-view') || 'all'));
+  });
+
+  // Layout toggle
+  el('btn-layout-grid').addEventListener('click', () => {
+    layoutMode = 'grid';
+    el('btn-layout-grid').classList.add('active');
+    el('btn-layout-list').classList.remove('active');
+    renderReminders();
+  });
+  el('btn-layout-list').addEventListener('click', () => {
+    layoutMode = 'list';
+    el('btn-layout-list').classList.add('active');
+    el('btn-layout-grid').classList.remove('active');
+    renderReminders();
+  });
+
+  // Search & Sort
+  el('search-input').addEventListener('input', (e) => {
+    searchQuery = e.target.value || '';
+    renderReminders();
+  });
+  el('sort-select').addEventListener('change', (e) => {
+    sortMode = e.target.value || 'order';
+    renderReminders();
+  });
+
+  // Reminder Modal
   el('form-reminder').addEventListener('submit', handleReminderSubmit);
   el('btn-modal-add-subtask').addEventListener('click', () => {
     const input = el('modal-subtask-input');
@@ -1165,6 +1333,7 @@ function initEvents() {
     }
   });
 
+  // GitHub Modal
   el('btn-toggle-token').addEventListener('click', () => {
     const input = el('gh-token');
     const isPassword = input.type === 'password';
@@ -1188,29 +1357,6 @@ function initEvents() {
     saveGitHubConfig(ghConfig);
   });
 
-  // View tabs
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      activeView = btn.getAttribute('data-view') || 'all';
-      document.querySelectorAll('.tab-btn').forEach((t) => {
-        const isActive = t === btn;
-        t.classList.toggle('active', isActive);
-        t.setAttribute('aria-selected', String(isActive));
-      });
-      renderReminders();
-    });
-  });
-
-  // Search & Sort
-  el('search-input').addEventListener('input', (e) => {
-    searchQuery = e.target.value || '';
-    renderReminders();
-  });
-  el('sort-select').addEventListener('change', (e) => {
-    sortMode = e.target.value || 'order';
-    renderReminders();
-  });
-
   // Modal close buttons & backdrop clicks
   document.querySelectorAll('[data-close-modal]').forEach((btn) => {
     btn.addEventListener('click', () => closeModal(btn.getAttribute('data-close-modal')));
@@ -1227,6 +1373,7 @@ function initEvents() {
       closeModal('modal-reminder');
       closeModal('modal-github');
       closeModal('modal-backups');
+      closeMobileSidebar();
       return;
     }
     const tag = document.activeElement?.tagName?.toLowerCase();
@@ -1237,7 +1384,6 @@ function initEvents() {
     }
   });
 
-  // Background refresh on focus / online
   window.addEventListener('focus', () => {
     if (isConfigured()) backgroundPullMerge();
   });
@@ -1246,10 +1392,10 @@ function initEvents() {
   });
 }
 
-// Bootstrap
 function init() {
   applyTheme(loadTheme());
   applyUrlHints();
+  updateQuickAddPills();
   initEvents();
   render();
   registerServiceWorker();
@@ -1259,9 +1405,7 @@ function init() {
   }
 
   setInterval(checkScheduledNotifications, 30000);
-  setInterval(() => {
-    updateSyncStatusUI();
-  }, 60000);
+  setInterval(() => updateSyncStatusUI(), 60000);
 }
 
 init();
