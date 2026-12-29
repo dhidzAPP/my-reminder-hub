@@ -145,8 +145,8 @@ function updateSyncStatusUI() {
   if (!isConfigured()) {
     syncState = 'disconnected';
     pill.classList.add('status-disconnected');
-    text.textContent = 'Not connected';
-    banner.hidden = false;
+    text.textContent = 'Local mode';
+    banner.hidden = true;
   } else {
     banner.hidden = true;
     if (syncState === 'syncing') {
