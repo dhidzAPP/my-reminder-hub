@@ -5,10 +5,113 @@ export const CATEGORIES = [
   'Community',
   'Marketing & Ops',
   'AI & Content',
-  'Development',
+  'TDLC Dev',
   'Trading',
   'Personal',
 ];
+
+export const DEFAULT_REMINDERS = [
+  {
+    id: 'rem-01-yt-channel',
+    title: 'BOOST my YT CHANNEL',
+    category: 'Content & Social',
+    kind: 'daily',
+    priority: 'high',
+    pinned: true,
+    order: 1,
+  },
+  {
+    id: 'rem-02-fb-reel',
+    title: 'Make consistent REEL in FB',
+    category: 'Content & Social',
+    kind: 'daily',
+    priority: 'high',
+    pinned: true,
+    order: 2,
+  },
+  {
+    id: 'rem-03-tiktok',
+    title: 'upload and check tiktok',
+    category: 'Content & Social',
+    kind: 'daily',
+    priority: 'medium',
+    pinned: false,
+    order: 3,
+  },
+  {
+    id: 'rem-04-telegram-task',
+    title: 'TELEGRAM TASK',
+    category: 'Community',
+    kind: 'daily',
+    priority: 'medium',
+    pinned: false,
+    order: 4,
+  },
+  {
+    id: 'rem-05-sleeping-email',
+    title: 'Sleeping Email',
+    category: 'Marketing & Ops',
+    kind: 'daily',
+    priority: 'medium',
+    pinned: false,
+    order: 5,
+  },
+  {
+    id: 'rem-06-tdlc-group',
+    title: 'enhanced TDLC Group',
+    category: 'Community',
+    kind: 'project',
+    priority: 'high',
+    pinned: false,
+    order: 6,
+  },
+  {
+    id: 'rem-07-ai-drama-fb',
+    title: 'build Ai Drama FB page (google flow)',
+    category: 'AI & Content',
+    kind: 'project',
+    priority: 'high',
+    pinned: false,
+    order: 7,
+  },
+  {
+    id: 'rem-08-tdlc-trading-hub',
+    title: 'Finish the TDLC TRADING HUB APP',
+    category: 'TDLC Dev',
+    kind: 'project',
+    priority: 'urgent',
+    pinned: true,
+    order: 8,
+  },
+  {
+    id: 'rem-09-tdlc-ai-studio',
+    title: 'Finish the TDLC TRADING AI Studio',
+    category: 'TDLC Dev',
+    kind: 'project',
+    priority: 'urgent',
+    pinned: true,
+    order: 9,
+  },
+  {
+    id: 'rem-10-backtest-scalping',
+    title: 'backtest ULTRA FAST SCALPING BIG LOT SIZE',
+    category: 'Trading',
+    kind: 'project',
+    priority: 'urgent',
+    pinned: true,
+    order: 10,
+  },
+];
+
+export function createSeededStore() {
+  const now = new Date().toISOString();
+  return {
+    version: SCHEMA_VERSION,
+    updatedAt: now,
+    reminders: DEFAULT_REMINDERS.map((item) => createReminder({ ...item, createdAt: now, updatedAt: now })),
+    deletedIds: {},
+  };
+}
 
 export const PRIORITIES = ['urgent', 'high', 'medium', 'low'];
 
@@ -283,13 +386,23 @@ export function getAllCategories(reminders = []) {
 
 export function loadLocalState() {
   const storage = getLocalStorage();
-  if (!storage) return createEmptyStore();
+  if (!storage) return createSeededStore();
   try {
     const raw = storage.getItem(STORAGE_KEYS.STATE);
-    if (!raw) return createEmptyStore();
-    return validateImportData(JSON.parse(raw));
+    if (!raw) {
+      const seeded = createSeededStore();
+      storage.setItem(STORAGE_KEYS.STATE, JSON.stringify(seeded));
+      return seeded;
+    }
+    const parsed = validateImportData(JSON.parse(raw));
+    if (parsed.reminders.length === 0 && Object.keys(parsed.deletedIds || {}).length === 0) {
+      const seeded = createSeededStore();
+      storage.setItem(STORAGE_KEYS.STATE, JSON.stringify(seeded));
+      return seeded;
+    }
+    return parsed;
   } catch {
-    return createEmptyStore();
+    return createSeededStore();
   }
 }
 
